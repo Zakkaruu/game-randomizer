@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Game Randomizer v5</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            background-color: #2c3e50;
+            margin: 0;
+            color: white;
+        }
+        .container {
+            background-color: #34495e;
+            padding: 2rem;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+            text-align: center;
+            width: 340px;
+        }
+        h1 { margin-top: 0; font-size: 1.5rem; margin-bottom: 1rem; }
+
+        /* Input Screen Styles */
+        textarea {
+            width: 100%;
+            height: 120px;
+            box-sizing: border-box;
+            border-radius: 6px;
+            border: 1px solid #ccc;
+            padding: 10px;
+            font-family: inherit;
+            resize: vertical;
+            margin-bottom: 15px;
+            background-color: #ecf0f1;
+            color: #2c3e50;
+        }
+
+        /* Game Screen Styles */
+        #display-box {
+            background-color: #ecf0f1;
+            color: #2c3e50;
+            padding: 20px;
+            margin: 20px 0;
+            border-radius: 8px;
+            min-height: 60px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: bold;
+            font-size: 1.3rem;
+            transition: all 0.3s ease;
+            word-break: break-word;
+            position: relative;
+        }
+
+        /* Little badge to show status */
+        .badge {
+            position: absolute;
+            top: -10px;
+            right: -10px;
+            background: #e74c3c;
+            color: white;
+            font-size: 0.7rem;
+            padding: 4px 8px;
+            border-radius: 10px;
+            display: none;
+        }
+
+        /* Buttons */
+        button {
+            border: none;
+            padding: 12px 10px;
+            font-size: 0.95rem;
+            border-radius: 6px;
+            cursor: pointer;
+            width: 100%;
+            margin-bottom: 10px;
+            font-weight: 600;
+            transition: opacity 0.2s;
+        }
+        button:hover { opacity: 0.9; }
+        button:disabled { background-color: #95a5a6 !important; cursor: not-allowed; opacity: 0.7; }
+
+        /* Action Buttons */
+        .btn-green { background-color: #27ae60; color: white; } /* Start / Next */
+        .btn-yellow { background-color: #f39c12; color: white; } /* Skip & Retain */
+        .btn-red   { background-color: #c0392b; color: white; } /* Skip & Remove */
+        .btn-purple { background-color: #8e44ad; color: white; } /* Data */
+        .btn-gray   { background-color: #7f8c8d; color: white; } /* Reset */
+
+        .status { font-size: 0.9rem; color: #bdc3c7; margin-top: 15px; }
+        .divider { border-top: 1px solid #7f8c8d; margin: 15px 0; }
+        .hidden { display: none; }
+
+        .flex-row { display: flex; gap: 8px; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>Game Randomizer</h1>
+
+    <!-- SCREEN 1: Setup List -->
+    <div id="setup-screen">
+        <p style="font-size: 0.9rem; margin-bottom: 10px; color:#bdc3c7;">Paste games (one per line):</p>
+        <textarea id="gameInput" placeholder="Elden Ring&#10;Hades&#10;Cyberpunk 2077&#10;Minecraft"></textarea>
+
+        <button class="btn-green" onclick="loadGamesFromText()">Load Games & Start</button>
+
+        <div class="divider"></div>
+
+        <input type="file" id="fileInput" style="display:none" accept=".json" onchange="importFile(this)">
+        <button class="btn-purple" onclick="document.getElementById('fileInput').click()">Import JSON State</button>
+    </div>
+
+    <!-- SCREEN 2: The Picker -->
+    <div id="play-screen" class="hidden">
+        <div id="display-box">
+            <span id="game-text">Ready?</span>
+            <div id="removed-badge" class="badge">Removed</div>
+        </div>
+
+        <!-- Primary Controls -->
+        <button id="startBtn" class="btn-green" onclick="nextGame(false)">Pick First Game</button>
+
+        <div id="game-controls" class="hidden">
+            <div class="flex-row">
+                <button class="btn-yellow" onclick="skipAndRetain()" title="Put back in list and pick new">Skip & Retain</button>
+                <button class="btn-red" onclick="skipAndRemove()" title="Keep removed and pick new">Skip & Remove</button>
+            </div>
+            <!-- Full width "Played" button which acts same as Remove -->
+            <button class="btn-green" onclick="skipAndRemove()">Next Game (Played)</button>
+        </div>
+
+        <div class="divider"></div>
+
+        <!-- Management -->
+        <div class="flex-row">
+            <button class="btn-gray" style="flex:1;" onclick="resetCurrentList()">Reset</button>
+            <button class="btn-red" style="flex:1;" onclick="newGameList()">New List</button>
+        </div>
+
+        <button class="btn-purple" onclick="exportState()">Export JSON</button>
+
+        <div class="status">Games in pool: <span id="count">0</span></div>
+    </div>
+</div>
+
+<script>
+    let originalList = [];
+    let currentPool = [];
+    let activeGame = null; // Stores the game currently on screen
+
+    // DOM Elements
+    const setupScreen = document.getElementById('setup-screen');
+    const playScreen = document.getElementById('play-screen');
+    const gameInput = document.getElementById('gameInput');
+
+    const displayBox = document.getElementById('display-box');
+    const gameText = document.getElementById('game-text');
+    const badge = document.getElementById('removed-badge');
+    const countSpan = document.getElementById('count');
+
+    const startBtn = document.getElementById('startBtn');
+    const gameControls = document.getElementById('game-controls');
+
+    // --- SETUP ---
+    function loadGamesFromText() {
+        const text = gameInput.value;
+        const lines = text.split('\n').map(l => l.trim()).filter(l => l.length > 0);
+        if (lines.length === 0) { alert("Enter at least one game!"); return; }
+
+        originalList = [...lines];
+        currentPool = [...lines];
+        enterGameMode();
+    }
+
+    function enterGameMode() {
+        activeGame = null;
+        updateUI();
+        gameText.textContent = "Ready?";
+        badge.style.display = 'none';
+
+        setupScreen.classList.add('hidden');
+        playScreen.classList.remove('hidden');
+
+        // Reset controls
+        startBtn.classList.remove('hidden');
+        gameControls.classList.add('hidden');
+    }
+
+    // --- CORE LOGIC ---
+
+    // 1. Next Game (Standard): Assumes current game is already removed. Just picks a new one.
+    function nextGame() {
+        if (currentPool.length === 0) {
+            finishState();
+            return;
+        }
+
+        // Pick random
+        const idx = Math.floor(Math.random() * currentPool.length);
+        activeGame = currentPool[idx];
+
+        // AUTOMATICALLY REMOVE from pool
+        currentPool.splice(idx, 1);
+
+        // Update UI
+        gameText.textContent = activeGame;
+        flashDisplay("#f1c40f"); // Yellow flash
+
+        // Switch buttons if this was the first pick
+        startBtn.classList.add('hidden');
+        gameControls.classList.remove('hidden');
+
+        updateUI();
+    }
+
+    // 2. Skip & Retain: Put the ACTIVE game back, then pick a new one.
+    function skipAndRetain() {
+        if (activeGame) {
+            currentPool.push(activeGame); // Add back
+        }
+        nextGame();
+    }
+
+    // 3. Skip & Remove: Just an alias for Next Game (since active game is already removed)
+    function skipAndRemove() {
+        nextGame();
+    }
+
+    // --- UI UTILS ---
+
+    function updateUI() {
+        countSpan.textContent = currentPool.length;
+        badge.style.display = activeGame ? 'block' : 'none';
+    }
+
+    function finishState() {
+        gameText.textContent = "All Games Finished!";
+        displayBox.style.backgroundColor = "#27ae60"; 
+        activeGame = null;
+        badge.style.display = 'none';
+        gameControls.classList.add('hidden');
+        updateUI();
+    }
+
+    function flashDisplay(color) {
+        displayBox.style.backgroundColor = color;
+        setTimeout(() => {
+             displayBox.style.backgroundColor = "#ecf0f1";
+        }, 200);
+    }
+
+    // --- MANAGEMENT ---
+
+    function resetCurrentList() {
+        if(confirm("Reset list to start?")) {
+            currentPool = [...originalList];
+            displayBox.style.backgroundColor = "#ecf0f1";
+            enterGameMode();
+        }
+    }
+
+    function newGameList() {
+        playScreen.classList.add('hidden');
+        setupScreen.classList.remove('hidden');
+        gameInput.value = "";
+    }
+
+    // --- DATA ---
+    function exportState() {
+        const data = { original: originalList, pool: currentPool, active: activeGame };
+        const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = "game_state.json";
+        a.click();
+    }
+
+    function importFile(input) {
+        const file = input.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            try {
+                const data = JSON.parse(e.target.result);
+                if (data.original && data.pool) {
+                    originalList = data.original;
+                    currentPool = data.pool;
+                    enterGameMode();
+
+                    // If there was an active game saved, or if we want to just start fresh
+                    if (data.active) {
+                         // Optional: restore exact state, but for simplicity we just let user pick next
+                         gameText.textContent = "Imported. Ready to pick.";
+                    }
+                }
+            } catch (err) { alert("Invalid JSON"); }
+        };
+        reader.readAsText(file);
+    }
+</script>
+
+</body>
+</html>
